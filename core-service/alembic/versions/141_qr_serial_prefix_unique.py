@@ -19,7 +19,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
-from app.alembic_guards import has_index, has_table
+from app.alembic_guards import has_index, has_table, savepoint
 
 revision: str = "141_qr_serial_prefix_unique"
 down_revision: str | Sequence[str] | None = "140_qr_product_unique_name"
@@ -82,24 +82,27 @@ def upgrade() -> None:
     # Data quality must never keep the API down: migrations run on every
     # container start, so a hard failure here takes the whole service offline.
     # Duplicates are repaired in place; anything unexpected is reported and the
-    # index is deferred to a later deploy.
+    # index is deferred to a later deploy. The work runs inside a SAVEPOINT
+    # because Postgres aborts the entire transaction after a failed statement,
+    # and ``except`` alone cannot recover from that.
     try:
-        retired = _repair_duplicates()
-        if retired:
-            print(
-                f"141_qr_serial_prefix_unique: retired {retired} duplicate "
-                "serial-prefix setting(s) after moving product references to "
-                "the oldest row."
+        with savepoint():
+            retired = _repair_duplicates()
+            if retired:
+                print(
+                    f"141_qr_serial_prefix_unique: retired {retired} duplicate "
+                    "serial-prefix setting(s) after moving product references "
+                    "to the oldest row."
+                )
+            op.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS "
+                f"{INDEX_NAME} ON qr_product_settings "
+                "(organization_id, lower(btrim(value))) "
+                "WHERE setting_type = 'serial_prefix' "
+                "AND deleted_at IS NULL "
+                "AND value IS NOT NULL "
+                "AND btrim(value) <> ''"
             )
-        op.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS "
-            f"{INDEX_NAME} ON qr_product_settings "
-            "(organization_id, lower(btrim(value))) "
-            "WHERE setting_type = 'serial_prefix' "
-            "AND deleted_at IS NULL "
-            "AND value IS NOT NULL "
-            "AND btrim(value) <> ''"
-        )
     except Exception as exc:  # pragma: no cover - defensive
         print(
             f"WARNING: 141_qr_serial_prefix_unique skipped '{INDEX_NAME}' "

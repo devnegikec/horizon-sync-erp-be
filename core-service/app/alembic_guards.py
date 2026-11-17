@@ -17,6 +17,9 @@ Usage inside a migration::
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Iterator
+
 import sqlalchemy as sa
 
 from alembic import op
@@ -27,8 +30,10 @@ def _bind():
     try:
         return op.get_bind()
     except Exception:
-        from app.config import settings
         from sqlalchemy import create_engine
+
+        from app.config import settings
+
         return create_engine(settings.database_url)
 
 
@@ -39,6 +44,28 @@ def _inspector() -> sa.engine.reflection.Inspector:
 def has_table(table: str) -> bool:
     """Return True if the table exists in the current schema."""
     return table in _inspector().get_table_names()
+
+
+@contextlib.contextmanager
+def savepoint() -> Iterator[None]:
+    """Isolate the enclosed statements in a SAVEPOINT.
+
+    PostgreSQL aborts the whole transaction after any failed statement, so a
+    plain ``try/except`` around ``op.execute`` cannot keep a migration alive:
+    every later statement (including Alembic's own version stamp) then fails
+    with ``InFailedSqlTransaction`` and startup dies anyway. Rolling back to a
+    savepoint restores a usable transaction, which is what lets a guarded
+    migration report a warning and still commit.
+
+    Outside a live Alembic context (e.g. ``--sql`` offline mode) there is no
+    connection to savepoint, so the block runs unguarded.
+    """
+    bind = _bind()
+    if not hasattr(bind, "begin_nested"):
+        yield
+        return
+    with bind.begin_nested():
+        yield
 
 
 def has_column(table: str, column: str) -> bool:
@@ -75,10 +102,14 @@ def has_type(type_name: str) -> bool:
     bind = _bind()
     # In Alembic context bind is a Connection; outside it is an Engine.
     if hasattr(bind, "execute"):
-        result = bind.execute(sa.text("SELECT 1 FROM pg_type WHERE typname = :n"), {"n": type_name})
+        result = bind.execute(
+            sa.text("SELECT 1 FROM pg_type WHERE typname = :n"), {"n": type_name}
+        )
     else:
         with bind.connect() as conn:
-            result = conn.execute(sa.text("SELECT 1 FROM pg_type WHERE typname = :n"), {"n": type_name})
+            result = conn.execute(
+                sa.text("SELECT 1 FROM pg_type WHERE typname = :n"), {"n": type_name}
+            )
     return result.scalar() is not None
 
 
