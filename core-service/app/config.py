@@ -168,6 +168,29 @@ class Settings(BaseSettings):
     smtp_from_name: str = "Horizon Sync ERP"
     smtp_validate_certs: bool = True
 
+    # ── Payment gateway: Razorpay ──────────────────────────────────────────
+    # Provide these via environment variables (never commit real keys):
+    #   RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET
+    # Set RAZORPAY_ENABLED=true to make self-serve top-up checkout available.
+    razorpay_enabled: bool = False
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
+    razorpay_api_base_url: str = "https://api.razorpay.com/v1"
+    # Currency used when a plan/top-up currency is not INR-compatible. Razorpay
+    # requires the account's settlement currency; defaults to INR.
+    razorpay_default_currency: str = "INR"
+    razorpay_timeout_seconds: float = 15.0
+    # Absolute base URL of the web app, used to build the payment callback.
+    # e.g. https://app.ciphercode.ai
+    app_public_url: str = "http://localhost:4200"
+
+    @property
+    def razorpay_configured(self) -> bool:
+        return bool(
+            self.razorpay_enabled and self.razorpay_key_id and self.razorpay_key_secret
+        )
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE, case_sensitive=False, extra="ignore"
     )

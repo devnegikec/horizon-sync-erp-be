@@ -346,6 +346,18 @@ class CreditLedgerRepository:
             .first()
         )
 
+    def get_order_by_provider_ref(self, provider_ref: str) -> TopupOrder | None:
+        """Look up a top-up order by its provider reference (e.g. Razorpay
+        payment-link id) — used by unauthenticated provider webhooks where the
+        organization is not known up front."""
+        if not provider_ref:
+            return None
+        return (
+            self.db.query(TopupOrder)
+            .filter(TopupOrder.provider_ref == provider_ref)
+            .first()
+        )
+
     # ── Reporting ───────────────────────────────────────────────────────────
 
     def organizations_with_credit(self) -> list[UUID]:

@@ -62,6 +62,7 @@ from app.api.v1.endpoints import (
     pick_lists,
     pick_settings,
     products,
+    public_billing,
     public_marketing,
     public_qr,
     purchase_orders,
@@ -586,6 +587,13 @@ api_router.include_router(
 # Public / Marketing module (no auth)
 api_router.include_router(
     public_marketing.router,
+    prefix="/public",
+    tags=["Public"],
+)
+
+# Public pricing catalog (no auth) — powers the marketing pricing page
+api_router.include_router(
+    public_billing.router,
     prefix="/public",
     tags=["Public"],
 )

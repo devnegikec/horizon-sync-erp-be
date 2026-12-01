@@ -5,15 +5,17 @@ import io
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.dependencies import CurrentUser, require_permission
 from app.models.invoice import Invoice
 from app.schemas.subscription import (
     AccountInvoiceListResponse,
+    BillingProviderConfig,
     CreditBatchListResponse,
     CreditLedgerListResponse,
     CreditsResponse,
@@ -24,7 +26,12 @@ from app.schemas.subscription import (
     TopupQuoteRequest,
     TopupQuoteResponse,
 )
+from app.services.billing_checkout_service import (
+    handle_razorpay_webhook,
+    start_razorpay_checkout,
+)
 from app.services.credit_engine_service import CreditEngineService
+from app.services.razorpay_service import RazorpayError, RazorpayService
 from app.services.subscription_service import SubscriptionService
 
 router = APIRouter()
@@ -256,6 +263,71 @@ def get_topup_order(
             detail={"code": "ORDER_NOT_FOUND", "message": "Top-up order not found"},
         )
     return service._order_dict(order)
+
+
+@router.get(
+    "/billing/provider",
+    response_model=BillingProviderConfig,
+    summary="Payment provider configuration (public key + availability)",
+)
+def get_billing_provider(
+    current_user: CurrentUser = Depends(
+        require_permission("subscription.read", "qr_product.read")
+    ),
+):
+    service = RazorpayService()
+    return {
+        "provider": "razorpay",
+        "enabled": service.enabled,
+        "key_id": settings.razorpay_key_id if service.enabled else None,
+        "default_currency": settings.razorpay_default_currency,
+    }
+
+
+@router.post(
+    "/topups/orders/{order_id}/checkout",
+    response_model=TopupOrderResponse,
+    summary="Create a Razorpay payment link for a top-up order",
+)
+async def start_topup_checkout(
+    order_id: UUID,
+    current_user: CurrentUser = Depends(
+        require_permission("billing.topup", "billing.manage", "qr_product.manage")
+    ),
+    db: Session = Depends(get_db),
+):
+    service = CreditEngineService(db)
+    order = service.credit_repo.get_order(_org(current_user), order_id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ORDER_NOT_FOUND", "message": "Top-up order not found"},
+        )
+    try:
+        return await start_razorpay_checkout(db, order)
+    except RazorpayError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.to_detail()
+        ) from exc
+
+
+@router.post(
+    "/razorpay/webhook",
+    summary="Razorpay payment webhook (signature verified, no auth)",
+    include_in_schema=False,
+)
+async def razorpay_webhook(
+    request: Request,
+    x_razorpay_signature: str | None = Header(None, alias="X-Razorpay-Signature"),
+    db: Session = Depends(get_db),
+):
+    body = await request.body()
+    try:
+        return handle_razorpay_webhook(db, body, x_razorpay_signature)
+    except RazorpayError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail=exc.to_detail()
+        ) from exc
 
 
 @router.get(

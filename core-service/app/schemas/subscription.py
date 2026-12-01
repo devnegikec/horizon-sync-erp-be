@@ -327,6 +327,15 @@ class TopupOrderResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class BillingProviderConfig(BaseModel):
+    """Public-safe payment provider configuration for the web client."""
+
+    provider: str
+    enabled: bool
+    key_id: str | None = None
+    default_currency: str
+
+
 # ── Internal generation operations ──────────────────────────────────────────
 
 
